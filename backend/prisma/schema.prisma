@@ -1,0 +1,252 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions", "driverAdapters"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum Platform {
+  FACEBOOK
+  INSTAGRAM
+  WHATSAPP
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  REJECTED
+}
+
+enum MessageDirection {
+  IN
+  OUT
+}
+
+enum KnowledgeCategory {
+  PRODUCT
+  BRAND
+  MARKETING
+  FAQ
+  POLICY
+}
+
+enum JobType {
+  POST
+  ANALYTICS_SYNC
+  TOKEN_REFRESH
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum NotificationType {
+  ESCALATION
+  POST_FAILURE
+  SYSTEM
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  ERROR
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(OWNER)
+  createdAt    DateTime @default(now())
+}
+
+model Brand {
+  id             String    @id @default(cuid())
+  name           String    @unique
+  tone           String?
+  targetAudience String?
+  rawText        String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  products       Product[]
+  posts          Post[]
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  brandId     String
+  brand       Brand    @relation(fields: [brandId], references: [id])
+  name        String
+  description String?
+  price       Float?
+  imageUrl    String?
+  tags        String[]
+  createdAt   DateTime @default(now())
+}
+
+model SocialAccount {
+  id                    String        @id @default(cuid())
+  platform              Platform
+  platformAccountId     String
+  name                  String
+  accessTokenEncrypted  String
+  refreshTokenEncrypted String?
+  expiresAt             DateTime?
+  scopes                String[]
+  connectedAt           DateTime      @default(now())
+  lastSyncedAt          DateTime?
+  posts                 Post[]
+  conversations         Conversation[]
+
+  @@unique([platform, platformAccountId])
+}
+
+model Post {
+  id               String             @id @default(cuid())
+  brandId          String?
+  brand            Brand?             @relation(fields: [brandId], references: [id])
+  platform         Platform
+  socialAccountId  String
+  socialAccount    SocialAccount      @relation(fields: [socialAccountId], references: [id])
+  content          String
+  imageUrl         String?
+  hashtags         String[]
+  status           PostStatus         @default(DRAFT)
+  scheduledAt      DateTime?
+  publishedAt      DateTime?
+  platformPostId   String?
+  aiGenerated      Boolean            @default(false)
+  aiPromptVersion  String?
+  error            String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  analyticsSnapshots AnalyticsSnapshot[]
+
+  @@index([status, scheduledAt])
+}
+
+model Conversation {
+  id                String    @id @default(cuid())
+  socialAccountId   String
+  socialAccount     SocialAccount @relation(fields: [socialAccountId], references: [id])
+  platform          Platform
+  externalContactId String
+  contactName       String?
+  lastMessageAt     DateTime
+  unread            Boolean   @default(true)
+  escalated         Boolean   @default(false)
+  escalatedReason   String?
+  messages          Message[]
+
+  @@unique([socialAccountId, externalContactId])
+  @@index([escalated, lastMessageAt])
+}
+
+model Message {
+  id               String           @id @default(cuid())
+  conversationId   String
+  conversation     Conversation     @relation(fields: [conversationId], references: [id])
+  direction        MessageDirection
+  source           String           @default("DM")
+  content          String
+  attachments      Json?
+  aiGenerated      Boolean          @default(false)
+  confidenceScore  Float?
+  humanReviewed    Boolean          @default(false)
+  sentAt           DateTime
+  platformMessageId String?
+
+  @@index([conversationId, sentAt])
+}
+
+model KnowledgeChunk {
+  id        String            @id @default(cuid())
+  category  KnowledgeCategory
+  sourceRef String?
+  content   String
+  embedding Unsupported("vector(768)")
+  createdAt DateTime          @default(now())
+}
+
+model PromptTemplate {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  version     Int
+  template    String
+  description String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model ScheduledJob {
+  id        String    @id @default(cuid())
+  type      JobType
+  payload   Json
+  runAt     DateTime
+  status    JobStatus @default(PENDING)
+  attempts  Int       @default(0)
+  error     String?
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  type      NotificationType
+  title     String
+  body      String
+  link      String?
+  severity  NotificationSeverity @default(INFO)
+  read      Boolean              @default(false)
+  createdAt DateTime             @default(now())
+
+  @@index([read, createdAt])
+}
+
+model AnalyticsSnapshot {
+  id         String   @id @default(cuid())
+  postId     String?
+  post       Post?    @relation(fields: [postId], references: [id])
+  metricType String
+  value      Float
+  recordedAt DateTime @default(now())
+}
+
+model Settings {
+  id                        String   @id @default("singleton")
+  businessName              String?
+  businessHours             String?
+  contactEmail              String?
+  contactPhone              String?
+  shippingInfo              String?
+  refundPolicy              String?
+  autoApprovePosts          Boolean  @default(false)
+  autoReply                 Boolean  @default(false)
+  intentConfidenceThreshold Float    @default(0.6)
+  replyConfidenceThreshold  Float    @default(0.65)
+  aiModel                   String   @default("anthropic/claude-haiku-4-5-20251001")
+  postingSchedule           Json     @default("{}")
+  metaAppId                 String?
+  metaAppSecret             String?
+  metaVerifyToken           String?
+  openrouterApiKey          String?
+  updatedAt                 DateTime @updatedAt
+}
